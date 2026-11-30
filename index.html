@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (function () {
+        function isExtensionNoise(msg, source, stack) {
+          var s = String(source || '');
+          var st = String(stack || '');
+          var m = String(msg || '');
+          return (
+            s.indexOf('chrome-extension://') === 0 ||
+            s.indexOf('moz-extension://') === 0 ||
+            st.indexOf('chrome-extension://') !== -1 ||
+            st.indexOf('moz-extension://') !== -1 ||
+            m.indexOf('Failed to connect to MetaMask') !== -1
+          );
+        }
+        window.addEventListener(
+          'error',
+          function (event) {
+            var stack = event && event.error ? event.error.stack : '';
+            if (isExtensionNoise(event && event.message, event && event.filename, stack)) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+        window.addEventListener(
+          'unhandledrejection',
+          function (event) {
+            var reason = event && event.reason;
+            var msg = reason && reason.message ? reason.message : String(reason || '');
+            var stack = reason && reason.stack ? reason.stack : '';
+            if (isExtensionNoise(msg, '', stack)) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+      })();
+    </script>
+    <title>PREVENTA — Risk Prevention & Approval-Gated Operations</title>
+    <meta name="description" content="Autonomous risk-prevention and approval-gated operations platform built for Qoder and Fly.io Sprites." />
+    <meta property="og:title" content="PREVENTA — Risk Prevention & Approval-Gated Operations" />
+    <meta property="og:description" content="Autonomous risk-prevention and approval-gated operations platform built for Qoder and Fly.io Sprites." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-slate-50 text-slate-900 antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

@@ -1,0 +1,6 @@
+{
+  "name": "PREVENTA",
+  "description": "Autonomous risk-prevention and approval-gated operations platform built for Qoder and Fly.io Sprites.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
