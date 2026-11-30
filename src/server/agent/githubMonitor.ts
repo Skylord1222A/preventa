@@ -1,12 +1,15 @@
 import type { GitHubMonitorStatus } from '../../shared/types.js';
 import type { PreventaRepository } from '../db/repositories.js';
+import { validateSpritesGatewayUrl } from './spritesConnector.js';
 
 const REPO_SLUG_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const DEFAULT_GITHUB_API_URL = 'https://api.github.com';
 
 let lastMonitorState: GitHubMonitorStatus = {
   configured: false,
   repo: null,
   tokenConfigured: false,
+  gatewayConfigured: false,
   lastCheckedAt: null,
   status: 'unconfigured',
   summary: 'Set GITHUB_REPO (owner/repo) to enable live CI build & dependency monitoring.',
@@ -29,15 +32,57 @@ interface GitHubCommitItem {
   };
 }
 
+function resolveGitHubGatewayUrl(): URL | null {
+  const rawUrl = process.env.GITHUB_GATEWAY_URL?.trim() ?? '';
+  if (!rawUrl) return null;
+
+  const parsed = validateSpritesGatewayUrl(rawUrl);
+  const pathSegments = parsed.pathname.split('/').filter(Boolean);
+  if (pathSegments.length !== 4 || pathSegments[2] !== 'github') {
+    throw new Error(
+      'GITHUB_GATEWAY_URL must be the GitHub connector base URL: https://api.sprites.dev/v1/gateway/github/<connection_id>'
+    );
+  }
+  return parsed;
+}
+
+function getGitHubApiBaseUrl(gatewayUrl: URL | null): string {
+  return gatewayUrl
+    ? gatewayUrl.toString().replace(/\/$/, '')
+    : DEFAULT_GITHUB_API_URL;
+}
+
+function buildGitHubApiUrl(baseUrl: string, path: string): string {
+  return new URL(path, `${baseUrl}/`).toString();
+}
+
 export function getGitHubMonitorStatus(): GitHubMonitorStatus {
   const repo = process.env.GITHUB_REPO?.trim() ?? '';
-  const tokenConfigured = Boolean(process.env.GITHUB_TOKEN?.trim());
+  const token = process.env.GITHUB_TOKEN?.trim() ?? '';
+  let gatewayUrl: URL | null = null;
+
+  try {
+    gatewayUrl = resolveGitHubGatewayUrl();
+  } catch (err) {
+    return {
+      configured: Boolean(repo),
+      repo: repo || null,
+      tokenConfigured: false,
+      gatewayConfigured: false,
+      lastCheckedAt: lastMonitorState.lastCheckedAt,
+      status: 'error',
+      summary: err instanceof Error ? err.message : 'Invalid GITHUB_GATEWAY_URL',
+    };
+  }
+
+  const gatewayConfigured = Boolean(gatewayUrl);
 
   if (!repo) {
     return {
       configured: false,
       repo: null,
-      tokenConfigured,
+      tokenConfigured: false,
+      gatewayConfigured,
       lastCheckedAt: lastMonitorState.lastCheckedAt,
       status: 'unconfigured',
       summary:
@@ -49,7 +94,8 @@ export function getGitHubMonitorStatus(): GitHubMonitorStatus {
     ...lastMonitorState,
     configured: true,
     repo,
-    tokenConfigured,
+    tokenConfigured: Boolean(token) && !gatewayConfigured,
+    gatewayConfigured,
   };
 }
 
@@ -58,6 +104,24 @@ export async function pollGitHubRepositoryMonitor(
 ): Promise<GitHubMonitorStatus> {
   const repoSlug = process.env.GITHUB_REPO?.trim() ?? '';
   const token = process.env.GITHUB_TOKEN?.trim() ?? '';
+  let gatewayUrl: URL | null = null;
+
+  try {
+    gatewayUrl = resolveGitHubGatewayUrl();
+  } catch (err) {
+    lastMonitorState = {
+      configured: Boolean(repoSlug),
+      repo: repoSlug || null,
+      tokenConfigured: false,
+      gatewayConfigured: false,
+      lastCheckedAt: new Date().toISOString(),
+      status: 'error',
+      summary: err instanceof Error ? err.message : 'Invalid GITHUB_GATEWAY_URL',
+    };
+    return lastMonitorState;
+  }
+
+  const gatewayConfigured = Boolean(gatewayUrl);
 
   if (!repoSlug) {
     lastMonitorState = getGitHubMonitorStatus();
@@ -68,7 +132,8 @@ export async function pollGitHubRepositoryMonitor(
     lastMonitorState = {
       configured: true,
       repo: repoSlug,
-      tokenConfigured: Boolean(token),
+      tokenConfigured: Boolean(token) && !gatewayConfigured,
+      gatewayConfigured,
       lastCheckedAt: new Date().toISOString(),
       status: 'error',
       summary: 'Invalid GITHUB_REPO format; expected owner/repo.',
@@ -80,10 +145,11 @@ export async function pollGitHubRepositoryMonitor(
     Accept: 'application/vnd.github+json',
     'User-Agent': 'PREVENTA-TechGuard',
   };
-  if (token) {
+  if (!gatewayConfigured && token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
 
+  const apiBaseUrl = getGitHubApiBaseUrl(gatewayUrl);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
 
@@ -94,15 +160,17 @@ export async function pollGitHubRepositoryMonitor(
     );
 
     const [runsRes, commitsRes] = await Promise.all([
-      fetch(`https://api.github.com/repos/${repoSlug}/actions/runs?per_page=5`, {
+      fetch(buildGitHubApiUrl(apiBaseUrl, `repos/${repoSlug}/actions/runs?per_page=5`), {
         headers,
         signal: controller.signal,
+        redirect: 'error',
       }),
       fetch(
-        `https://api.github.com/repos/${repoSlug}/commits?path=package.json&per_page=3`,
+        buildGitHubApiUrl(apiBaseUrl, `repos/${repoSlug}/commits?path=package.json&per_page=3`),
         {
           headers,
           signal: controller.signal,
+          redirect: 'error',
         }
       ),
     ]);
@@ -164,17 +232,19 @@ export async function pollGitHubRepositoryMonitor(
     lastMonitorState = {
       configured: true,
       repo: repoSlug,
-      tokenConfigured: Boolean(token),
+      tokenConfigured: Boolean(token) && !gatewayConfigured,
+      gatewayConfigured,
       lastCheckedAt: new Date().toISOString(),
       status: 'ok',
-      summary: `Polled ${runs.length} workflow run(s) on ${repoSlug}; ingested ${ingestedCount} new event(s).`,
+      summary: `Polled ${runs.length} workflow run(s) on ${repoSlug}${gatewayConfigured ? ' via Sprites GitHub gateway' : ''}; ingested ${ingestedCount} new event(s).`,
     };
     return lastMonitorState;
   } catch (err) {
     lastMonitorState = {
       configured: true,
       repo: repoSlug,
-      tokenConfigured: Boolean(token),
+      tokenConfigured: Boolean(token) && !gatewayConfigured,
+      gatewayConfigured,
       lastCheckedAt: new Date().toISOString(),
       status: 'error',
       summary: err instanceof Error ? err.message : 'GitHub monitor request failed',

@@ -93,9 +93,9 @@ export function AgentAuditView({
               </span>
             </div>
             <div>
-              <span className="text-slate-500 block">Auth Token</span>
+              <span className="text-slate-500 block">Gateway Auth</span>
               <span className="mt-1 font-mono text-slate-900 block">
-                {connector.tokenConfigured ? 'Configured server-side' : 'Unset'}
+                {connector.authMode === 'sprite_identity' ? 'Sprite identity' : 'Local loopback'}
               </span>
             </div>
           </div>
@@ -112,7 +112,7 @@ export function AgentAuditView({
                 GitHub Tech Guard:{' '}
                 <strong className="text-slate-900 font-mono">
                   {githubMonitor.configured
-                    ? `${githubMonitor.repo} (${githubMonitor.status})`
+                    ? `${githubMonitor.repo} (${githubMonitor.status}${githubMonitor.gatewayConfigured ? ', sprites gateway' : ''})`
                     : 'Not configured'}
                 </strong>
               </span>

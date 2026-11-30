@@ -5,6 +5,7 @@ export interface OutboundConnectorConfig {
   mode: 'sprites_gateway' | 'local_loopback';
   connectorUrl: string | null;
   connectorToken: string | null;
+  authMode: 'sprite_identity' | 'none';
   spriteAppName: string;
   spriteId: string;
   timeoutMs: number;
@@ -25,6 +26,8 @@ export interface ConnectorDispatchResponse {
   message: string;
 }
 
+const ALLOWED_GATEWAY_HOSTS = new Set(['api.sprites.dev']);
+
 const BLOCKED_HOST_PATTERNS = [
   /^localhost$/i,
   /^127\./,
@@ -38,17 +41,40 @@ const BLOCKED_HOST_PATTERNS = [
   /^fe80:/i,
 ];
 
-function validateGatewayUrl(rawUrl: string): URL {
+export function validateSpritesGatewayUrl(rawUrl: string): URL {
   const parsed = new URL(rawUrl);
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('SPRITES_CONNECTOR_URL must use https:// or http://');
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Sprites gateway URL must use https://');
   }
+  if (parsed.username || parsed.password) {
+    throw new Error('Sprites gateway URL must not contain credentials');
+  }
+  if (parsed.port && parsed.port !== '443') {
+    throw new Error('Sprites gateway URL must not use a custom port');
+  }
+
   const hostname = parsed.hostname.toLowerCase();
-  if (BLOCKED_HOST_PATTERNS.some((pattern) => pattern.test(hostname))) {
+  if (
+    !ALLOWED_GATEWAY_HOSTS.has(hostname) ||
+    BLOCKED_HOST_PATTERNS.some((pattern) => pattern.test(hostname))
+  ) {
     throw new Error(
-      `SPRITES_CONNECTOR_URL hostname "${hostname}" is not permitted for outbound gateway dispatch`
+      `Sprites gateway hostname "${hostname}" is not permitted for outbound dispatch`
     );
   }
+
+  const pathSegments = parsed.pathname.split('/').filter(Boolean);
+  if (
+    pathSegments.length < 4 ||
+    pathSegments[0] !== 'v1' ||
+    pathSegments[1] !== 'gateway'
+  ) {
+    throw new Error('Sprites gateway URL must target /v1/gateway/<provider>/<connection_id>/<path>');
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error('Sprites gateway URL must not contain a query string or fragment');
+  }
+
   return parsed;
 }
 
@@ -73,11 +99,12 @@ export function loadConnectorConfig(): OutboundConnectorConfig {
       : 8000;
 
   if (rawUrl.length > 0) {
-    const validated = validateGatewayUrl(rawUrl);
+    const validated = validateSpritesGatewayUrl(rawUrl);
     return {
       mode: 'sprites_gateway',
       connectorUrl: validated.toString(),
       connectorToken: rawToken.length > 0 ? rawToken : null,
+      authMode: 'sprite_identity',
       spriteAppName,
       spriteId,
       timeoutMs,
@@ -88,6 +115,7 @@ export function loadConnectorConfig(): OutboundConnectorConfig {
     mode: 'local_loopback',
     connectorUrl: null,
     connectorToken: null,
+    authMode: 'none',
     spriteAppName,
     spriteId,
     timeoutMs,
@@ -103,6 +131,7 @@ export function getSanitizedConnectorStatus(): SanitizedConnectorStatus {
       mode: cfg.mode,
       gatewayHost: host,
       tokenConfigured: Boolean(cfg.connectorToken),
+      authMode: cfg.authMode,
       spriteAppName: cfg.spriteAppName,
       spriteId: cfg.spriteId,
       timeoutMs: cfg.timeoutMs,
@@ -114,6 +143,7 @@ export function getSanitizedConnectorStatus(): SanitizedConnectorStatus {
       mode: 'local_loopback',
       gatewayHost: null,
       tokenConfigured: false,
+      authMode: 'none',
       spriteAppName: process.env.SPRITE_APP_NAME?.trim() || 'preventa-sprite',
       spriteId: process.env.SPRITE_ID?.trim() || 'sprite-ops-01',
       timeoutMs: 8000,
@@ -159,9 +189,6 @@ export async function dispatchViaSpritesConnector(
         'X-Sprite-Id': cfg.spriteId,
         'X-Dispatch-Ref': dispatchReference,
       };
-      if (cfg.connectorToken) {
-        headers['Authorization'] = `Bearer ${cfg.connectorToken}`;
-      }
 
       const response = await fetch(cfg.connectorUrl, {
         method: 'POST',
@@ -176,6 +203,7 @@ export async function dispatchViaSpritesConnector(
           ...request,
         }),
         signal: controller.signal,
+        redirect: 'error',
       });
 
       if (response.ok) {

@@ -56,7 +56,9 @@ async function startServer(): Promise<void> {
   });
 
   const isProd = process.env.NODE_ENV === 'production';
-  const port = Number.parseInt(process.env.PORT ?? '3000', 10) || 3000;
+  const defaultPort = isProd ? 8080 : 3000;
+  const port =
+    Number.parseInt(process.env.PORT?.trim() || String(defaultPort), 10) || defaultPort;
 
   if (!isProd) {
     const vite = await createViteServer({

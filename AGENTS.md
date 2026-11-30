@@ -5,7 +5,7 @@ PREVENTA is a full-stack risk-prevention and approval-gated operations platform 
 ## 1. Folder Responsibilities
 
 - `server.ts`
-  - Express HTTP server entrypoint. Initializes SQLite, runs schema migrations, seeds initial records if empty, executes an initial scan if needed, attaches security headers & JSON error handlers, optionally runs the periodic background agent loop (`ENABLE_BACKGROUND_AGENT`), mounts `/api/*` routes, and serves Vite middleware in development or `dist/` in production on port `3000`.
+  - Express HTTP server entrypoint. Initializes SQLite, runs schema migrations, seeds initial records if empty, executes an initial scan if needed, attaches security headers & JSON error handlers, optionally runs the periodic background agent loop (`ENABLE_BACKGROUND_AGENT`), mounts `/api/*` routes, and serves Vite middleware in development or `dist/` in production on `PORT` (default `3000` in development, `8080` in production).
 - `src/shared/`
   - `types.ts`: Strict TypeScript domain contracts shared between server and client. No `any`.
   - `schemas.ts`: Zod runtime input-validation schemas for all API endpoints.
@@ -26,13 +26,14 @@ PREVENTA is a full-stack risk-prevention and approval-gated operations platform 
   - `operatorAuth.ts`: `scrypt` passcode hashing, `PREVENTA_ADMIN_PASSCODE` override, first-run atomic claim flow, and HMAC-SHA256 Bearer session verification protecting all mutating routes.
   - `investigationService.ts`: Persists deterministic investigation reports and optional server-side `@google/genai` (`gemini-4-hydrogen`) AI investigation enrichment with prompt-injection delimiters and Zod output validation.
 - `src/server/agent/`
-  - `spritesConnector.ts`: Reads `SPRITES_CONNECTOR_URL`, `SPRITES_CONNECTOR_TOKEN`, `SPRITE_APP_NAME`, `SPRITE_ID`, and `OUTBOUND_GATEWAY_TIMEOUT_MS` strictly on the server, validates URLs against SSRF hazards, retries transient errors with exponential backoff, and supports `local_loopback` mode.
-  - `githubMonitor.ts`: Optional server-side GitHub REST API poller (`GITHUB_REPO` / `GITHUB_TOKEN`) ingesting CI workflow failures and `package.json` dependency updates into `tech_events`.
+  - `spritesConnector.ts`: Reads `SPRITES_CONNECTOR_URL`, optional `SPRITES_CONNECTOR_TOKEN`, `SPRITE_APP_NAME`, `SPRITE_ID`, and `OUTBOUND_GATEWAY_TIMEOUT_MS` strictly on the server, validates the official `api.sprites.dev` gateway URL with SSRF-safe host/path checks, uses runtime-injected Sprite identity without sending a bearer token to the official gateway, retries transient errors with exponential backoff, and supports `local_loopback` mode.
+  - `githubMonitor.ts`: Optional server-side GitHub REST API poller (`GITHUB_REPO` plus direct `GITHUB_TOKEN` or Sprites `GITHUB_GATEWAY_URL`) ingesting CI workflow failures and `package.json` dependency updates into `tech_events`.
   - `spriteWorker.ts`: Autonomous Sprite agent runner (`npm run agent:scan` / `npm run agent:worker` / `POST /api/agent/scan`).
 - `src/server/routes/`
   - `api.ts`: Validated REST endpoints with `requireOperatorAuth` on all state-mutating routes.
 - `tests/`
   - `preventa.test.ts`: Automated test suite (`npm test`) covering DB persistence, detectors, correlation, auth, action guard, and API validation.
+  - `spritesConnector.test.ts`: Gateway URL validation, Sprite-identity dispatch, and GitHub gateway routing tests.
 
 ## 2. Non-Negotiable Invariants
 
@@ -46,6 +47,7 @@ PREVENTA is a full-stack risk-prevention and approval-gated operations platform 
 ## 3. Running & Testing
 
 - Development server (Express + Vite): `npm run dev`
+- Production server: `npm start` (set `PORT=8080` on Sprites)
 - Typecheck (`strict: true`): `npm run lint`
 - Automated test suite: `npm test`
 - Production build: `npm run build`

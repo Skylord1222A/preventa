@@ -163,6 +163,7 @@ export interface SanitizedConnectorStatus {
   mode: 'sprites_gateway' | 'local_loopback';
   gatewayHost: string | null;
   tokenConfigured: boolean;
+  authMode: 'sprite_identity' | 'none';
   spriteAppName: string;
   spriteId: string;
   timeoutMs: number;
@@ -174,6 +175,7 @@ export interface GitHubMonitorStatus {
   configured: boolean;
   repo: string | null;
   tokenConfigured: boolean;
+  gatewayConfigured: boolean;
   lastCheckedAt: string | null;
   status: 'unconfigured' | 'ok' | 'error';
   summary: string;
